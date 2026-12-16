@@ -33,7 +33,40 @@ import {
 } from '../data/initialData';
 import { soundFX } from '../utils/audio';
 import { fireHolidayConfetti } from '../utils/confetti';
-import { syncActivityToSupabase, syncExpenseToSupabase, syncReceiptToSupabase, getSupabase, isSupabaseConfigured } from '../lib/supabase';
+import {
+  syncActivityToSupabase,
+  syncExpenseToSupabase,
+  syncReceiptToSupabase,
+  getSupabase,
+  isSupabaseConfigured,
+  fetchProfilesFromDB,
+  upsertProfileToDB,
+  updateProfileRoleInDB,
+  fetchCommunitiesFromDB,
+  saveCommunityToDB,
+  fetchActivitiesFromDB,
+  deleteActivityFromDB,
+  fetchExpensesFromDB,
+  deleteExpenseFromDB,
+  fetchContributionsFromDB,
+  upsertContributionInDB,
+  fetchReceiptsFromDB,
+  updateReceiptStatusInDB,
+  deleteReceiptFromDB,
+  fetchSecretSantaFromDB,
+  saveSecretSantaSessionInDB,
+  saveSecretAssignmentsInDB,
+  clearSecretAssignmentsInDB,
+  toggleGiftPurchasedInDB,
+  upsertWishlistInDB,
+  fetchPollsFromDB,
+  createPollInDB,
+  votePollInDB,
+  deletePollFromDB,
+  fetchMemoriesFromDB,
+  createMemoryInDB,
+  updateMemoryLikesInDB,
+} from '../lib/supabase';
 import { FestiveAlertModal, AlertModalOptions } from '../components/ui/FestiveAlertModal';
 
 interface ChristmasContextType {
@@ -292,6 +325,293 @@ export const ChristmasProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     setIsHydrated(true);
   }, []);
 
+  // Full shared database hydration from Supabase (profiles, community, activities, finances, secret santa, polls, memories)
+  useEffect(() => {
+    if (!isHydrated || !isSupabaseConfigured()) return;
+    let cancelled = false;
+
+    const loadSharedDatabase = async () => {
+      try {
+        const [dbCommunities, dbProfiles] = await Promise.all([
+          fetchCommunitiesFromDB(),
+          fetchProfilesFromDB(),
+        ]);
+
+        if (cancelled) return;
+
+        let activeCommunityId = community.id || 'comm-navidad-2026';
+        if (dbCommunities && dbCommunities.length > 0) {
+          const c = dbCommunities.find((x: any) => x.id === activeCommunityId) || dbCommunities[0];
+          activeCommunityId = c.id;
+          setCommunity(prev => ({
+            ...prev,
+            id: c.id,
+            name: c.name || prev.name,
+            slogan: c.slogan ?? prev.slogan,
+            year: c.year || prev.year,
+            totalBudgetGoal: Number(c.total_budget_goal) || prev.totalBudgetGoal,
+            currency: c.currency || prev.currency,
+            inviteCode: c.invite_code || prev.inviteCode,
+          }));
+        }
+
+        if (dbProfiles && dbProfiles.length > 0) {
+          const mappedMembers: UserProfile[] = dbProfiles.map((p: any) => {
+            const localMatch = membersRef.current.find(
+              m => m.email?.toLowerCase() === p.email?.toLowerCase()
+            );
+            return {
+              id: p.id,
+              name: p.name,
+              email: (p.email || '').toLowerCase(),
+              phone: p.phone || localMatch?.phone || undefined,
+              avatar:
+                p.avatar ||
+                localMatch?.avatar ||
+                `data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='85'>🎄</text></svg>`,
+              role: (p.role === 'admin' ? 'organizer' : p.role || localMatch?.role || 'member') as UserRole,
+              familyGroup: p.family_group || localMatch?.familyGroup || 'Familia',
+              password: localMatch?.password,
+              authProvider: localMatch?.authProvider,
+              createdAt: p.created_at || localMatch?.createdAt,
+            };
+          });
+
+          // Keep any local-only member not yet in DB
+          const dbEmails = new Set(mappedMembers.map(m => m.email.toLowerCase()));
+          const localOnly = membersRef.current.filter(
+            m => m.email && !dbEmails.has(m.email.toLowerCase())
+          );
+          const mergedMembers = [...mappedMembers, ...localOnly];
+          setMembers(mergedMembers);
+
+          // Upgrade currentUser.id to canonical Supabase UUID & sync latest role/profile
+          const curr = currentUserRef.current;
+          if (curr?.email) {
+            const dbMatch = mappedMembers.find(
+              m => m.email.toLowerCase() === curr.email.toLowerCase()
+            );
+            if (dbMatch && (dbMatch.id !== curr.id || dbMatch.role !== curr.role || dbMatch.name !== curr.name)) {
+              const syncedUser: UserProfile = {
+                ...curr,
+                ...dbMatch,
+                role: curr.role !== 'member' && dbMatch.role === 'member' ? curr.role : dbMatch.role,
+                password: curr.password,
+                authProvider: curr.authProvider || dbMatch.authProvider,
+              };
+              setCurrentUser(syncedUser);
+            }
+          }
+        }
+
+        const [
+          dbActivities,
+          dbExpenses,
+          dbContributions,
+          dbReceipts,
+          dbSecretSanta,
+          dbPolls,
+          dbMemories,
+        ] = await Promise.all([
+          fetchActivitiesFromDB(activeCommunityId),
+          fetchExpensesFromDB(activeCommunityId),
+          fetchContributionsFromDB(activeCommunityId),
+          fetchReceiptsFromDB(activeCommunityId),
+          fetchSecretSantaFromDB(activeCommunityId),
+          fetchPollsFromDB(activeCommunityId),
+          fetchMemoriesFromDB(activeCommunityId),
+        ]);
+
+        if (cancelled) return;
+
+        if (dbActivities && dbActivities.length > 0) {
+          setActivities(
+            dbActivities.map((a: any) => ({
+              id: a.id,
+              communityId: a.community_id,
+              title: a.title,
+              type: a.type,
+              description: a.description || '',
+              date: a.date,
+              time: (a.time || '19:00').slice(0, 5),
+              location: a.location,
+              mapAddress: a.map_address || undefined,
+              estimatedBudget: Number(a.estimated_budget) || 0,
+              maxParticipants: a.max_participants || undefined,
+              organizerId: a.organizer_id || '',
+              attendees: [],
+              status: a.status || 'upcoming',
+              novenaDay: a.novena_day || undefined,
+              itinerary: (a.itineraries || []).map((it: any) => ({
+                id: it.id,
+                time: (it.time_slot || '19:00').slice(0, 5),
+                title: it.title,
+                description: it.description || '',
+                responsibleId: it.responsible_id || undefined,
+                completed: !!it.completed,
+              })),
+              tasks: (a.itinerary_tasks || []).map((t: any) => ({
+                id: t.id,
+                title: t.title,
+                assignedToId: t.assigned_to_id || undefined,
+                completed: !!t.completed,
+                priority: t.priority || 'media',
+              })),
+              potluckDishes: (a.potluck_dishes || []).map((d: any) => ({
+                id: d.id,
+                name: d.name,
+                category: d.category || 'plato',
+                assignedToId: d.assigned_to_id || undefined,
+                servings: d.servings || 20,
+              })),
+            }))
+          );
+        }
+
+        if (dbExpenses && dbExpenses.length > 0) {
+          setExpenses(
+            dbExpenses.map((e: any) => ({
+              id: e.id,
+              activityId: e.activity_id || undefined,
+              concept: e.concept,
+              category: e.category,
+              amount: Number(e.amount) || 0,
+              paidByUserId: e.paid_by_user_id || '',
+              date: e.date,
+              status: e.status || 'approved',
+            }))
+          );
+        }
+
+        if (dbContributions && dbContributions.length > 0) {
+          setContributions(
+            dbContributions.map((c: any) => ({
+              userId: c.user_id,
+              targetAmount: Number(c.target_amount) || 150000,
+              paidAmount: Number(c.paid_amount) || 0,
+              status: c.status || 'pending',
+            }))
+          );
+        }
+
+        if (dbReceipts && dbReceipts.length > 0) {
+          setReceipts(
+            dbReceipts.map((r: any) => ({
+              id: r.id,
+              userId: r.user_id,
+              userName:
+                dbProfiles?.find((p: any) => p.id === r.user_id)?.name || 'Familiar',
+              amount: Number(r.amount) || 0,
+              method: r.method,
+              date: r.date,
+              time: (r.time || '12:00').slice(0, 5),
+              notes: r.notes || undefined,
+              receiptImage: r.receipt_image_url || undefined,
+              status: r.status || 'approved',
+              verifiedBy: r.verified_by || undefined,
+            }))
+          );
+        }
+
+        if (dbSecretSanta) {
+          setSecretSanta(prev => {
+            const wishlistsMap: { [userId: string]: SecretSantaWishlist } = {
+              ...(prev.wishlists || {}),
+            };
+            for (const w of dbSecretSanta.wishlists || []) {
+              wishlistsMap[w.user_id] = {
+                userId: w.user_id,
+                suggestions: w.suggestions || [],
+                sizes: w.sizes || '',
+                favoriteColors: w.favorite_colors || [],
+                dislikes: w.dislikes || '',
+                hints: w.hints || '',
+              };
+            }
+
+            const mappedAssignments = (dbSecretSanta.assignments || []).map((a: any) => ({
+              giverId: a.giver_id,
+              receiverId: a.receiver_id,
+              giftPurchased: !!a.gift_purchased,
+              delivered: !!a.delivered,
+            }));
+
+            const sess = dbSecretSanta.session;
+            if (sess) {
+              return {
+                ...prev,
+                id: sess.id,
+                communityId: sess.community_id || activeCommunityId,
+                title: sess.title || prev.title,
+                budgetMin: Number(sess.budget_min) || prev.budgetMin,
+                budgetMax: Number(sess.budget_max) || prev.budgetMax,
+                currency: sess.currency || prev.currency,
+                drawDate: sess.draw_date || prev.drawDate,
+                deliveryDate: sess.delivery_date || prev.deliveryDate,
+                status: sess.status || prev.status,
+                assignments: mappedAssignments,
+                participants: mappedAssignments.map((a: any) => a.giverId),
+                wishlists: wishlistsMap,
+              };
+            }
+
+            return {
+              ...prev,
+              wishlists: wishlistsMap,
+            };
+          });
+        }
+
+        if (dbPolls && dbPolls.length > 0) {
+          setPolls(
+            dbPolls.map((p: any) => ({
+              id: p.id,
+              communityId: p.community_id,
+              question: p.question,
+              description: p.description || '',
+              allowMultiple: !!p.allow_multiple,
+              closesAt: p.closes_at || undefined,
+              createdBy: p.created_by || '',
+              createdAt: p.created_at ? String(p.created_at).split('T')[0] : '',
+              options: (p.poll_options || []).map((opt: any) => ({
+                id: opt.id,
+                text: opt.text,
+                votes: (p.poll_votes || [])
+                  .filter((v: any) => v.option_id === opt.id)
+                  .map((v: any) => v.user_id),
+              })),
+              comments: [],
+            }))
+          );
+        }
+
+        if (dbMemories && dbMemories.length > 0) {
+          setMemories(
+            dbMemories.map((m: any) => ({
+              id: m.id,
+              communityId: m.community_id,
+              title: m.title,
+              activityName: m.activity_name || undefined,
+              authorName: m.author_name,
+              authorAvatar: m.author_avatar || '',
+              imageUrl: m.image_url,
+              date: m.date,
+              likes: m.likes || 0,
+              caption: m.caption || '',
+            }))
+          );
+        }
+      } catch (err) {
+        console.warn('Supabase shared hydration notice:', err);
+      }
+    };
+
+    void loadSharedDatabase();
+    return () => {
+      cancelled = true;
+    };
+  }, [isHydrated, currentUser?.email]);
+
   // Synchronize contributions with members so every non-guest member always has an aporte record
   useEffect(() => {
     if (!isHydrated) return;
@@ -391,23 +711,22 @@ export const ChristmasProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       createdAt: new Date().toISOString(),
     };
 
-    // Guarantee new Google user is tied to Supabase public.profiles table
-    const sb = getSupabase();
-    if (sb && isSupabaseConfigured() && email) {
-      void (async () => {
-        try {
-          await sb.from('profiles').upsert({
-            user_id: sbUser.id,
-            name: fullName,
-            email: email,
-            avatar: avatar,
-            role: 'member',
-            family_group: 'Familia',
-          }, { onConflict: 'email' });
-        } catch (err) {
-          console.warn('Profiles table sync notice:', err);
+    // Guarantee new Google user is tied to Supabase public.profiles table and gets real DB UUID
+    if (isSupabaseConfigured() && email) {
+      void upsertProfileToDB({
+        userId: sbUser.id,
+        name: fullName,
+        email: email,
+        avatar: avatar,
+        role: 'member',
+        familyGroup: 'Familia',
+      }).then(dbProfile => {
+        if (dbProfile?.id) {
+          setMembers(prev => prev.map(m => (m.email?.toLowerCase() === email ? { ...m, id: dbProfile.id } : m)));
+          setCurrentUser(prev => (prev && prev.email?.toLowerCase() === email ? { ...prev, id: dbProfile.id } : prev));
+          setContributions(prev => prev.map(c => (c.userId === newGoogleMember.id ? { ...c, userId: dbProfile.id } : c)));
         }
-      })();
+      });
     }
 
     setMembers(prev => {
@@ -616,6 +935,43 @@ export const ChristmasProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       ]);
     }
 
+    // Sync new/registered profile to Supabase and upgrade local ID to real DB UUID
+    if (isSupabaseConfigured()) {
+      void upsertProfileToDB({
+        name: cleanUser.name,
+        email: cleanUser.email,
+        phone: cleanUser.phone,
+        avatar: cleanUser.avatar,
+        role: cleanUser.role,
+        familyGroup: cleanUser.familyGroup,
+      }).then(dbProfile => {
+        if (dbProfile?.id) {
+          setMembers(prev =>
+            prev.map(m =>
+              m.email?.toLowerCase() === cleanUser.email ? { ...m, id: dbProfile.id } : m
+            )
+          );
+          setCurrentUser(prev =>
+            prev && prev.email?.toLowerCase() === cleanUser.email
+              ? { ...prev, id: dbProfile.id }
+              : prev
+          );
+          if (cleanUser.role !== 'guest') {
+            const defaultQuota = community.quotaPerPerson || 150000;
+            setContributions(prev =>
+              prev.map(c => (c.userId === cleanUser.id ? { ...c, userId: dbProfile.id } : c))
+            );
+            void upsertContributionInDB(community.id, {
+              userId: dbProfile.id,
+              targetAmount: defaultQuota,
+              paidAmount: 0,
+              status: 'pending',
+            });
+          }
+        }
+      });
+    }
+
     const roleName =
       cleanUser.role === 'organizer'
         ? 'Organizador General'
@@ -739,7 +1095,13 @@ export const ChristmasProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       showAlert('Solo los organizadores pueden modificar la configuración de la comunidad.', 'Acceso Restringido', 'warning');
       return;
     }
-    setCommunity(prev => ({ ...prev, ...updated }));
+    setCommunity(prev => {
+      const next = { ...prev, ...updated };
+      if (isSupabaseConfigured()) {
+        void saveCommunityToDB(next);
+      }
+      return next;
+    });
   };
 
   const updateGlobalQuota = (newQuota: number, applyToAll = true) => {
@@ -812,6 +1174,21 @@ export const ChristmasProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         },
       ]);
     }
+    if (isSupabaseConfigured() && newMember.email) {
+      void upsertProfileToDB({
+        name: newMember.name,
+        email: newMember.email,
+        phone: newMember.phone,
+        avatar: newMember.avatar,
+        role: newMember.role,
+        familyGroup: newMember.familyGroup,
+      }).then(dbProfile => {
+        if (dbProfile?.id) {
+          setMembers(prev => prev.map(m => (m.id === newMember.id ? { ...m, id: dbProfile.id } : m)));
+          setContributions(prev => prev.map(c => (c.userId === newMember.id ? { ...c, userId: dbProfile.id } : c)));
+        }
+      });
+    }
     soundFX.playJingleBell();
   };
 
@@ -821,12 +1198,17 @@ export const ChristmasProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       return;
     }
 
+    const targetMember = members.find(m => m.id === userId);
     setMembers(prev =>
       prev.map(m => (m.id === userId ? { ...m, role: newRole } : m))
     );
 
     if (currentUser?.id === userId) {
       setCurrentUser(prev => (prev ? { ...prev, role: newRole } : null));
+    }
+
+    if (isSupabaseConfigured()) {
+      void updateProfileRoleInDB(userId, targetMember?.email, newRole);
     }
 
     const roleName =
@@ -907,6 +1289,9 @@ export const ChristmasProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
     showConfirm('¿Estás seguro de que deseas eliminar esta actividad navideña?', () => {
       setActivities(prev => prev.filter(act => act.id !== id));
+      if (isSupabaseConfigured()) {
+        void deleteActivityFromDB(id);
+      }
       soundFX.playClick();
     }, 'Eliminar Actividad');
   };
@@ -1200,6 +1585,9 @@ export const ChristmasProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
     showConfirm('¿Deseas eliminar este registro de gasto?', () => {
       setExpenses(prev => prev.filter(e => e.id !== id));
+      if (isSupabaseConfigured()) {
+        void deleteExpenseFromDB(id);
+      }
       soundFX.playClick();
     }, 'Eliminar Gasto');
   };
@@ -1289,13 +1677,18 @@ export const ChristmasProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     const receipt = receipts.find(r => r.id === receiptId);
     if (!receipt) return;
 
+    const verifiedByName = currentUser?.name || 'Organizador';
     setReceipts(prev =>
       prev.map(r =>
         r.id === receiptId
-          ? { ...r, status: 'approved', verifiedBy: currentUser?.name || 'Organizador' }
+          ? { ...r, status: 'approved', verifiedBy: verifiedByName }
           : r
       )
     );
+
+    if (isSupabaseConfigured()) {
+      void updateReceiptStatusInDB(receiptId, 'approved', verifiedByName);
+    }
 
     setContributions(prev => {
       const exists = prev.some(c => c.userId === receipt.userId);
@@ -1303,25 +1696,30 @@ export const ChristmasProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         return prev.map(c => {
           if (c.userId === receipt.userId) {
             const nextPaid = c.paidAmount + receipt.amount;
-            return {
+            const nextContrib = {
               ...c,
               paidAmount: nextPaid,
-              status: nextPaid >= c.targetAmount ? 'paid' : 'partial',
+              status: (nextPaid >= c.targetAmount ? 'paid' : 'partial') as 'paid' | 'partial',
             };
+            if (isSupabaseConfigured()) {
+              void upsertContributionInDB(community.id, nextContrib);
+            }
+            return nextContrib;
           }
           return c;
         });
       } else {
         const defaultQuota = community.quotaPerPerson || 150000;
-        return [
-          ...prev,
-          {
-            userId: receipt.userId,
-            targetAmount: defaultQuota,
-            paidAmount: receipt.amount,
-            status: receipt.amount >= defaultQuota ? 'paid' : 'partial',
-          },
-        ];
+        const nextContrib = {
+          userId: receipt.userId,
+          targetAmount: defaultQuota,
+          paidAmount: receipt.amount,
+          status: (receipt.amount >= defaultQuota ? 'paid' : 'partial') as 'paid' | 'partial',
+        };
+        if (isSupabaseConfigured()) {
+          void upsertContributionInDB(community.id, nextContrib);
+        }
+        return [...prev, nextContrib];
       }
     });
 
@@ -1334,14 +1732,18 @@ export const ChristmasProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       return;
     }
 
+    const verifiedByName = currentUser?.name || 'Organizador';
     showConfirm('¿Deseas rechazar este comprobante de pago?', () => {
       setReceipts(prev =>
         prev.map(r =>
           r.id === receiptId
-            ? { ...r, status: 'rejected', verifiedBy: currentUser?.name || 'Organizador' }
+            ? { ...r, status: 'rejected', verifiedBy: verifiedByName }
             : r
         )
       );
+      if (isSupabaseConfigured()) {
+        void updateReceiptStatusInDB(receiptId, 'rejected', verifiedByName);
+      }
       soundFX.playClick();
     }, 'Rechazar Comprobante');
   };
@@ -1363,17 +1765,24 @@ export const ChristmasProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             prev.map(c => {
               if (c.userId === receipt.userId) {
                 const nextPaid = Math.max(0, c.paidAmount - receipt.amount);
-                return {
+                const nextContrib = {
                   ...c,
                   paidAmount: nextPaid,
-                  status: nextPaid >= c.targetAmount ? 'paid' : nextPaid > 0 ? 'partial' : 'pending',
+                  status: (nextPaid >= c.targetAmount ? 'paid' : nextPaid > 0 ? 'partial' : 'pending') as 'paid' | 'partial' | 'pending',
                 };
+                if (isSupabaseConfigured()) {
+                  void upsertContributionInDB(community.id, nextContrib);
+                }
+                return nextContrib;
               }
               return c;
             })
           );
         }
         setReceipts(prev => prev.filter(r => r.id !== receiptId));
+        if (isSupabaseConfigured()) {
+          void deleteReceiptFromDB(receiptId);
+        }
         soundFX.playClick();
         showAlert('Comprobante eliminado con éxito.', 'Comprobante Eliminado', 'success');
       },
@@ -1483,12 +1892,31 @@ export const ChristmasProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       delivered: false,
     }));
 
+    const sessionId = secretSanta.id || 'santa-navidad-2026';
     setSecretSanta(prev => ({
       ...prev,
+      id: sessionId,
       status: 'drawn',
       assignments,
       participants: participantIds,
     }));
+
+    if (isSupabaseConfigured()) {
+      void (async () => {
+        await saveSecretSantaSessionInDB({
+          id: sessionId,
+          communityId: community.id,
+          title: secretSanta.title || 'Amigo Secreto Navideño 2026',
+          budgetMin: secretSanta.budgetMin,
+          budgetMax: secretSanta.budgetMax,
+          currency: secretSanta.currency || 'COP',
+          drawDate: secretSanta.drawDate,
+          deliveryDate: secretSanta.deliveryDate,
+          status: 'drawn',
+        });
+        await saveSecretAssignmentsInDB(sessionId, assignments);
+      })();
+    }
 
     soundFX.playMagicReveal();
     fireHolidayConfetti();
@@ -1503,6 +1931,7 @@ export const ChristmasProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       showAlert('Solo el organizador puede reiniciar el sorteo.', 'Acceso Restringido', 'warning');
       return;
     }
+    const sessionId = secretSanta.id || 'santa-navidad-2026';
     showConfirm(
       '¿Deseas reiniciar el sorteo? Se borrarán las asignaciones secretas para permitir realizar un nuevo sorteo.',
       () => {
@@ -1512,6 +1941,22 @@ export const ChristmasProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           assignments: [],
           participants: [],
         }));
+        if (isSupabaseConfigured()) {
+          void (async () => {
+            await saveSecretSantaSessionInDB({
+              id: sessionId,
+              communityId: community.id,
+              title: secretSanta.title || 'Amigo Secreto Navideño 2026',
+              budgetMin: secretSanta.budgetMin,
+              budgetMax: secretSanta.budgetMax,
+              currency: secretSanta.currency || 'COP',
+              drawDate: secretSanta.drawDate,
+              deliveryDate: secretSanta.deliveryDate,
+              status: 'draft',
+            });
+            await clearSecretAssignmentsInDB(sessionId);
+          })();
+        }
         soundFX.playClick();
         showAlert('El sorteo de Amigo Secreto se ha reiniciado.', 'Sorteo Reiniciado', 'info');
       },
@@ -1524,10 +1969,23 @@ export const ChristmasProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       showAlert('Solo el organizador puede modificar la configuración del sorteo.', 'Acceso Restringido', 'warning');
       return;
     }
-    setSecretSanta(prev => ({
-      ...prev,
-      ...settings,
-    }));
+    setSecretSanta(prev => {
+      const next = { ...prev, ...settings };
+      if (isSupabaseConfigured()) {
+        void saveSecretSantaSessionInDB({
+          id: next.id || 'santa-navidad-2026',
+          communityId: community.id,
+          title: next.title || 'Amigo Secreto Navideño 2026',
+          budgetMin: next.budgetMin,
+          budgetMax: next.budgetMax,
+          currency: next.currency || 'COP',
+          drawDate: next.drawDate,
+          deliveryDate: next.deliveryDate,
+          status: next.status,
+        });
+      }
+      return next;
+    });
     soundFX.playClick();
     showAlert('Reglas del sorteo actualizadas correctamente.', 'Guardado', 'success');
   };
@@ -1571,16 +2029,25 @@ export const ChristmasProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         [userId]: wishlist,
       },
     }));
+    if (isSupabaseConfigured()) {
+      void upsertWishlistInDB(wishlist);
+    }
     soundFX.playJingleBell();
     showAlert('Tu lista de deseos navideños ha sido actualizada.', 'Lista Guardada', 'success');
   };
 
   const toggleGiftPurchased = (giverId: string) => {
+    const sessionId = secretSanta.id || 'santa-navidad-2026';
     setSecretSanta(prev => ({
       ...prev,
-      assignments: prev.assignments.map(a =>
-        a.giverId === giverId ? { ...a, giftPurchased: !a.giftPurchased } : a
-      ),
+      assignments: prev.assignments.map(a => {
+        if (a.giverId !== giverId) return a;
+        const nextVal = !a.giftPurchased;
+        if (isSupabaseConfigured()) {
+          void toggleGiftPurchasedInDB(sessionId, giverId, nextVal);
+        }
+        return { ...a, giftPurchased: nextVal };
+      }),
     }));
     soundFX.playClick();
   };
@@ -1600,6 +2067,9 @@ export const ChristmasProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         const updatedOptions = p.options.map(opt => {
           const hasVoted = opt.votes.includes(voterId);
           if (opt.id === optionId) {
+            if (isSupabaseConfigured()) {
+              void votePollInDB(pollId, optionId, voterId, hasVoted);
+            }
             return {
               ...opt,
               votes: hasVoted
@@ -1607,6 +2077,9 @@ export const ChristmasProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                 : [...opt.votes, voterId],
             };
           } else {
+            if (!p.allowMultiple && hasVoted && isSupabaseConfigured()) {
+              void votePollInDB(pollId, opt.id, voterId, true);
+            }
             return p.allowMultiple
               ? opt
               : { ...opt, votes: opt.votes.filter(id => id !== voterId) };
@@ -1631,6 +2104,9 @@ export const ChristmasProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       comments: [],
     };
     setPolls(prev => [newPoll, ...prev]);
+    if (isSupabaseConfigured()) {
+      void createPollInDB(newPoll);
+    }
     soundFX.playJingleBell();
     fireHolidayConfetti();
   };
@@ -1665,6 +2141,9 @@ export const ChristmasProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       `¿Deseas eliminar la encuesta "${targetPoll.question}"? Se perderán todos los votos y comentarios registrados.`,
       () => {
         setPolls(prev => prev.filter(p => p.id !== pollId));
+        if (isSupabaseConfigured()) {
+          void deletePollFromDB(pollId);
+        }
         soundFX.playClick();
         showAlert('Encuesta eliminada exitosamente.', 'Encuesta Eliminada', 'success');
       },
@@ -1721,6 +2200,20 @@ export const ChristmasProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       likedByCurrentUser: true,
     };
     setMemories(prev => [newMem, ...prev]);
+    if (isSupabaseConfigured()) {
+      void createMemoryInDB({
+        id: newMem.id,
+        communityId: newMem.communityId || community.id,
+        title: newMem.title,
+        activityName: newMem.activityName,
+        authorName: newMem.authorName,
+        authorAvatar: newMem.authorAvatar,
+        imageUrl: newMem.imageUrl,
+        date: newMem.date,
+        likes: newMem.likes,
+        caption: newMem.caption,
+      });
+    }
     soundFX.playJingleBell();
     fireHolidayConfetti();
   };
@@ -1730,9 +2223,13 @@ export const ChristmasProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       prev.map(m => {
         if (m.id !== memoryId) return m;
         const currentlyLiked = m.likedByCurrentUser;
+        const nextLikes = currentlyLiked ? Math.max(0, m.likes - 1) : m.likes + 1;
+        if (isSupabaseConfigured()) {
+          void updateMemoryLikesInDB(memoryId, nextLikes);
+        }
         return {
           ...m,
-          likes: currentlyLiked ? Math.max(0, m.likes - 1) : m.likes + 1,
+          likes: nextLikes,
           likedByCurrentUser: !currentlyLiked,
         };
       })

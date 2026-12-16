@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   email TEXT NOT NULL UNIQUE,
   phone TEXT,
   avatar TEXT,
-  role TEXT DEFAULT 'member' CHECK (role IN ('organizer', 'member', 'admin')),
+  role TEXT DEFAULT 'member' CHECK (role IN ('organizer', 'treasurer', 'member', 'guest', 'admin')),
   family_group TEXT,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
 );
