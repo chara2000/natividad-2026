@@ -17,14 +17,12 @@ import {
   VolumeX,
   CloudSnow,
   Users,
-  ChevronDown,
   CheckCircle2,
   X,
   Share2,
   LogOut,
   Crown,
   Wallet,
-  Shield,
   Type,
 } from 'lucide-react';
 import { useChristmas } from '../context/ChristmasContext';
@@ -45,9 +43,7 @@ export const FestiveSidebar: React.FC<FestiveSidebarProps> = ({
     activeTab,
     setActiveTab,
     community,
-    members,
     currentUser,
-    setCurrentUser,
     logout,
     soundEnabled,
     toggleSound,
@@ -60,7 +56,6 @@ export const FestiveSidebar: React.FC<FestiveSidebarProps> = ({
   } = useChristmas();
 
   const [mounted, setMounted] = useState(false);
-  const [userDropdownOpen, setUserDropdownOpen] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
 
   useEffect(() => {
@@ -302,81 +297,37 @@ export const FestiveSidebar: React.FC<FestiveSidebarProps> = ({
           <span>{largeFontMode ? '🔤 Texto Grande (ON)' : '🔤 Texto Grande'}</span>
         </button>
 
-        {/* User Profile Card & Switcher / Login */}
+        {/* User Profile Card & Secure Logout */}
         {currentUser ? (
-          <div className="relative">
+          <div className="w-full flex items-center justify-between p-3 rounded-2xl bg-black/60 border border-amber-500/35 shadow-lg gap-2">
+            <div className="flex items-center gap-3 min-w-0">
+              <img
+                src={currentUser.avatar}
+                alt={currentUser.name}
+                className="w-11 h-11 rounded-2xl object-cover border-2 border-amber-400 shadow-md flex-shrink-0"
+              />
+              <div className="min-w-0">
+                <h5 className="text-sm font-bold text-white truncate leading-tight">
+                  {currentUser.name}
+                </h5>
+                <span className={`text-xs font-semibold flex items-center gap-1 mt-0.5 ${roleInfo.color}`}>
+                  <RoleIcon className="w-3.5 h-3.5 inline flex-shrink-0" />
+                  <span className="truncate">{roleInfo.label}</span>
+                </span>
+              </div>
+            </div>
             <button
-              onClick={() => setUserDropdownOpen(!userDropdownOpen)}
-              className="w-full flex items-center justify-between p-3 rounded-2xl bg-black/60 hover:bg-black/80 border border-amber-500/35 text-left transition-all active:scale-95 shadow-lg"
+              type="button"
+              onClick={() => {
+                soundFX.playClick();
+                logout();
+              }}
+              title="Cerrar sesión"
+              className="flex items-center gap-1 px-2.5 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 border border-rose-400/30 text-rose-300 hover:text-rose-100 text-[11px] font-bold transition-all active:scale-95 flex-shrink-0 cursor-pointer"
             >
-              <div className="flex items-center gap-3 truncate">
-                <img
-                  src={currentUser.avatar}
-                  alt={currentUser.name}
-                  className="w-11 h-11 rounded-2xl object-cover border-2 border-amber-400 shadow-md flex-shrink-0"
-                />
-                <div className="truncate">
-                  <h5 className="text-sm font-bold text-white truncate leading-tight">
-                    {currentUser.name}
-                  </h5>
-                  <span className={`text-xs font-semibold flex items-center gap-1 mt-0.5 ${roleInfo.color}`}>
-                    <RoleIcon className="w-3.5 h-3.5 inline" />
-                    <span>{roleInfo.label}</span>
-                  </span>
-                </div>
-              </div>
-              <ChevronDown className="w-4 h-4 text-emerald-300/80 flex-shrink-0 ml-2" />
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Salir</span>
             </button>
-
-            {/* Switch User Dropdown */}
-            {userDropdownOpen && (
-              <div className="absolute bottom-full left-0 right-0 mb-2 rounded-2xl glass-card border border-amber-500/40 shadow-2xl p-2 z-50 animate-in fade-in slide-in-from-bottom-2 bg-pine-950/95">
-                <div className="px-3 py-2 border-b border-white/10 mb-1 flex items-center justify-between">
-                  <span className="text-xs font-bold text-amber-300 uppercase tracking-wider flex items-center gap-1.5">
-                    <Shield className="w-4 h-4" /> Cuenta y Familia
-                  </span>
-                  <button
-                    onClick={() => {
-                      logout();
-                      setUserDropdownOpen(false);
-                    }}
-                    className="flex items-center gap-1 text-[11px] text-rose-300 hover:text-rose-100 font-bold"
-                  >
-                    <LogOut className="w-3.5 h-3.5" /> Salir
-                  </button>
-                </div>
-
-                {members.length > 1 && (
-                  <div className="max-h-48 overflow-y-auto space-y-1 pr-1">
-                    {members
-                      .filter(m => m.id !== currentUser.id)
-                      .map(m => (
-                        <button
-                          key={m.id}
-                          onClick={() => {
-                            setCurrentUser(m);
-                            setUserDropdownOpen(false);
-                            soundFX.playJingleBell();
-                          }}
-                          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-left text-xs text-emerald-200/80 hover:text-white hover:bg-white/10 transition-all"
-                        >
-                          <img
-                            src={m.avatar}
-                            alt={m.name}
-                            className="w-7 h-7 rounded-full object-cover border border-amber-400/40"
-                          />
-                          <div className="truncate">
-                            <span className="font-bold block truncate">{m.name}</span>
-                            <span className="text-[10px] text-emerald-400 block opacity-80">
-                              {m.role === 'organizer' ? 'Organizador' : m.role === 'treasurer' ? 'Tesorero' : 'Familiar'}
-                            </span>
-                          </div>
-                        </button>
-                      ))}
-                  </div>
-                )}
-              </div>
-            )}
           </div>
         ) : (
           <button
