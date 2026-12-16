@@ -1410,28 +1410,63 @@ export const ChristmasProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       return { success: false, message: msg };
     }
 
-    // Derangement algorithm with exclusions
+    // Fisher-Yates shuffle helper
+    const shuffleArray = <T,>(arr: T[]): T[] => {
+      const copy = [...arr];
+      for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+      }
+      return copy;
+    };
+
+    // Derangement algorithm with exclusions:
+    // 1. Fast Fisher-Yates random attempts
+    // 2. Guaranteed randomized backtracking solver if constraints are tight
     const givers = [...participantIds];
-    let receivers = [...participantIds];
+    let receivers: string[] = [];
     let valid = false;
     let attempts = 0;
 
-    while (!valid && attempts < 3000) {
+    while (!valid && attempts < 1000) {
       attempts++;
-      receivers = [...participantIds].sort(() => Math.random() - 0.5);
-      valid = true;
-
-      for (let i = 0; i < givers.length; i++) {
-        const g = givers[i];
+      receivers = shuffleArray(participantIds);
+      valid = givers.every((g, i) => {
         const r = receivers[i];
-        if (g === r) {
-          valid = false;
-          break;
+        return g !== r && !(secretSanta.exclusions[g]?.includes(r));
+      });
+    }
+
+    if (!valid) {
+      // Randomized backtracking fallback (guarantees solution if one exists)
+      // Order givers by most constrained first for speed
+      const orderedGivers = [...givers].sort((a, b) => {
+        const exclA = secretSanta.exclusions[a]?.length || 0;
+        const exclB = secretSanta.exclusions[b]?.length || 0;
+        return exclB - exclA;
+      });
+      const used = new Set<string>();
+      const assignmentMap: Record<string, string> = {};
+
+      const backtrack = (idx: number): boolean => {
+        if (idx === orderedGivers.length) return true;
+        const g = orderedGivers[idx];
+        const candidates = shuffleArray(participantIds).filter(
+          r => r !== g && !used.has(r) && !(secretSanta.exclusions[g]?.includes(r))
+        );
+        for (const r of candidates) {
+          used.add(r);
+          assignmentMap[g] = r;
+          if (backtrack(idx + 1)) return true;
+          used.delete(r);
+          delete assignmentMap[g];
         }
-        if (secretSanta.exclusions[g]?.includes(r)) {
-          valid = false;
-          break;
-        }
+        return false;
+      };
+
+      if (backtrack(0)) {
+        receivers = givers.map(g => assignmentMap[g]);
+        valid = true;
       }
     }
 

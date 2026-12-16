@@ -199,12 +199,21 @@ export const SecretSantaModule: React.FC = () => {
 
   const handleSaveSettings = (e: React.FormEvent) => {
     e.preventDefault();
+    const min = Number(cfgMin);
+    const max = Number(cfgMax);
+    if (isNaN(min) || isNaN(max) || min < 0 || max < 0) {
+      showAlert('El presupuesto debe ser un valor positivo.', 'Presupuesto Inválido', 'warning');
+      return;
+    }
+    if (min > max) {
+      showAlert('El presupuesto mínimo no puede ser mayor que el presupuesto máximo.', 'Rango Inválido', 'warning');
+      return;
+    }
     updateSecretSantaSettings({
-      budgetMin: Number(cfgMin),
-      budgetMax: Number(cfgMax),
+      budgetMin: min,
+      budgetMax: max,
       deliveryDate: cfgDate,
     });
-    showAlert('Parámetros de Amigo Secreto actualizados.', 'Configuración Guardada', 'success');
   };
 
   // WhatsApp share helpers
@@ -303,7 +312,7 @@ export const SecretSantaModule: React.FC = () => {
       </div>
 
       {/* 3. Sub Navigation */}
-      <div className="flex items-center gap-2 border-b border-white/10 pb-2 overflow-x-auto scrollbar-none">
+      <div className="flex flex-wrap items-center gap-2 border-b border-white/10 pb-2">
         {[
           { id: 'my_assignment', label: '🤫 Mi Amigo Secreto', icon: Gift },
           { id: 'my_wishlist', label: '📝 Mi Lista de Deseos', icon: Edit3 },
@@ -348,6 +357,18 @@ export const SecretSantaModule: React.FC = () => {
               </h3>
               <p className="text-xs text-emerald-200/80 max-w-md mx-auto">
                 Selecciona tu perfil familiar o inicia sesión desde la barra lateral izquierda para descubrir a quién te corresponde regalarle en esta Navidad.
+              </p>
+            </div>
+          ) : currentUser.role === 'guest' ? (
+            <div className="glass-card p-8 rounded-3xl border border-purple-400/30 bg-black/40 text-center space-y-4 shadow-xl">
+              <div className="w-16 h-16 mx-auto rounded-3xl bg-purple-500/20 text-purple-300 flex items-center justify-center text-3xl">
+                🎁
+              </div>
+              <h3 className="text-xl font-bold font-cinzel text-white">
+                Modo Invitado (Solo Lectura)
+              </h3>
+              <p className="text-xs text-emerald-200/80 max-w-md mx-auto">
+                Tu perfil actual tiene rol de <strong>Invitado</strong>, por lo que no participas en el sorteo de intercambio de regalos. Puedes ver la lista de participantes en la pestaña correspondiente o pedirle al Organizador que cambie tu rol a <strong>Miembro Familiar</strong>.
               </p>
             </div>
           ) : !isDrawn ? (
@@ -765,21 +786,27 @@ export const SecretSantaModule: React.FC = () => {
                         <img src={p.avatar} alt={p.name} className="w-6 h-6 rounded-full object-cover" />
                         <span className="text-white font-medium">{p.name}</span>
                       </div>
-                      <span
-                        className={`text-[11px] font-semibold flex items-center gap-1 ${
-                          isPurchased ? 'text-emerald-400' : 'text-amber-400/80'
-                        }`}
-                      >
-                        {isPurchased ? (
-                          <>
-                            <CheckCircle2 className="w-3.5 h-3.5" /> Regalo listo
-                          </>
-                        ) : (
-                          <>
-                            <Clock className="w-3.5 h-3.5" /> Pendiente
-                          </>
-                        )}
-                      </span>
+                      {!ass ? (
+                        <span className="text-[11px] font-semibold text-white/40 italic">
+                          No incluido en este sorteo
+                        </span>
+                      ) : (
+                        <span
+                          className={`text-[11px] font-semibold flex items-center gap-1 ${
+                            isPurchased ? 'text-emerald-400' : 'text-amber-400/80'
+                          }`}
+                        >
+                          {isPurchased ? (
+                            <>
+                              <CheckCircle2 className="w-3.5 h-3.5" /> Regalo listo
+                            </>
+                          ) : (
+                            <>
+                              <Clock className="w-3.5 h-3.5" /> Pendiente
+                            </>
+                          )}
+                        </span>
+                      )}
                     </div>
                   );
                 })}
@@ -799,6 +826,15 @@ export const SecretSantaModule: React.FC = () => {
               Evita que parejas, esposos o familiares que conviven se regalen entre sí en el sorteo.
             </p>
 
+            {isDrawn && (
+              <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-400/30 text-amber-200 text-xs flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <span>
+                  El sorteo actual ya fue realizado. Cualquier regla nueva se aplicará si <strong>reinicias y vuelves a realizar el sorteo</strong>.
+                </span>
+              </div>
+            )}
+
             {/* Formulario para agregar exclusión */}
             <form onSubmit={handleAddExclusion} className="p-4 rounded-2xl bg-black/40 border border-white/10 space-y-3 text-xs">
               <span className="font-bold text-amber-300 block">Agregar nueva exclusión:</span>
@@ -810,9 +846,9 @@ export const SecretSantaModule: React.FC = () => {
                     onChange={e => setExclGiver(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl bg-black/60 border border-white/20 text-white"
                   >
-                    <option value="">(Selecciona familiar)</option>
+                    <option value="" className="bg-[#06180e] text-white">(Selecciona familiar)</option>
                     {participants.map(m => (
-                      <option key={m.id} value={m.id}>{m.name}</option>
+                      <option key={m.id} value={m.id} className="bg-[#06180e] text-white">{m.name}</option>
                     ))}
                   </select>
                 </div>
@@ -823,11 +859,11 @@ export const SecretSantaModule: React.FC = () => {
                     onChange={e => setExclForbidden(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl bg-black/60 border border-white/20 text-white"
                   >
-                    <option value="">(Selecciona familiar a bloquear)</option>
+                    <option value="" className="bg-[#06180e] text-white">(Selecciona familiar a bloquear)</option>
                     {participants
                       .filter(m => m.id !== exclGiver)
                       .map(m => (
-                        <option key={m.id} value={m.id}>{m.name}</option>
+                        <option key={m.id} value={m.id} className="bg-[#06180e] text-white">{m.name}</option>
                       ))}
                   </select>
                 </div>
